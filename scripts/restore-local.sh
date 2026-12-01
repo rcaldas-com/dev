@@ -51,7 +51,7 @@ mask_uri() { echo "$1" | sed -E 's|(://[^:/@]+):[^@]*@|\1:***@|'; }
 
 # Remove o caminho do banco do URI para conectar ao servidor inteiro
 server_uri() {
-    echo "$1" | sed -E 's|(mongodb://[^/]+)/[^?]*(\?.*)?|\1/\2|'
+    echo "$1" | sed -E 's|(mongodb(\+srv)?://[^/]+)/[^?]*(\?.*)?|\1/\3|'
 }
 
 extract_mongo_creds() {

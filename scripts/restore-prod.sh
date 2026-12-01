@@ -3,8 +3,12 @@
 # Restore completo de produção: MongoDB (todos os bancos) + S3 (se configurado)
 # Uso: ./scripts/restore-prod.sh config-file.env
 #
-# Variáveis obrigatórias no config-file.env:  MONGO_URI
-# Variáveis opcionais  no config-file.env:  S3_HOST, S3_KEY, S3_SECRET
+# Variáveis no config-file.env:
+#   MONGO_BACKUP_URI  usuário com o papel `backup` -- enxerga TODOS os bancos
+#                     do servidor (rcaldas, bndes, ...). Recomendado.
+#   MONGO_URI         alternativa: usuário de um app, que só enxerga o banco
+#                     dele (o rcaldas é dbOwner só de `rcaldas`).
+#   S3_HOST, S3_KEY, S3_SECRET  opcionais
 
 set -e
 
@@ -21,7 +25,7 @@ info() { echo -e "${BLUE}[$(date +'%H:%M:%S')] $1${NC}"; }
 
 if [ -z "$1" ]; then
     error "Uso: $0 config-file.env"
-    error "Obrigatório: MONGO_URI"
+    error "Obrigatório: MONGO_BACKUP_URI (ou MONGO_URI)"
     error "Opcional:    S3_HOST, S3_KEY, S3_SECRET"
     exit 1
 fi
@@ -50,7 +54,9 @@ mask_uri() { echo "$1" | sed -E 's|(://[^:/@]+):[^@]*@|\1:***@|'; }
 # Remove o caminho do banco do URI para conectar ao servidor inteiro
 # mongodb://user:pass@host:port/dbname?params -> mongodb://user:pass@host:port/?params
 server_uri() {
-    echo "$1" | sed -E 's|(mongodb://[^/]+)/[^?]*(\?.*)?|\1/\2|'
+    # mongodb+srv incluído: sem isso o banco ficava no URI e o mongodump
+    # exportava só ele, apesar do "todos os bancos" no log.
+    echo "$1" | sed -E 's|(mongodb(\+srv)?://[^/]+)/[^?]*(\?.*)?|\1/\3|'
 }
 
 extract_mongo_creds() {
@@ -60,8 +66,13 @@ extract_mongo_creds() {
 # === CARREGAR CONFIGURAÇÕES ===
 log "📋 Carregando configurações..."
 
-PROD_MONGO_URI=$(get_config_var "MONGO_URI")
-[ -z "$PROD_MONGO_URI" ] && { error "MONGO_URI ausente no arquivo de configuração"; exit 1; }
+PROD_MONGO_URI=$(get_config_var "MONGO_BACKUP_URI")
+PROD_MONGO_SCOPE=servidor
+if [ -z "$PROD_MONGO_URI" ]; then
+    PROD_MONGO_URI=$(get_config_var "MONGO_URI")
+    PROD_MONGO_SCOPE=app
+fi
+[ -z "$PROD_MONGO_URI" ] && { error "MONGO_BACKUP_URI/MONGO_URI ausente no arquivo de configuração"; exit 1; }
 
 PROD_S3_HOST=$(get_config_var "S3_HOST")
 PROD_S3_KEY=$(get_config_var "S3_KEY")
@@ -124,8 +135,12 @@ if docker run --rm --user "$(id -u):$(id -g)" \
     -v "$(pwd)/$BACKUP_DIR:/backup" "$MONGO_IMAGE" \
     mongodump --uri="$PROD_SERVER_URI" --out="/backup" --gzip --quiet; then
     log "✅ Backup MongoDB concluído"
-    BACKUP_DBS=$(ls "$BACKUP_DIR" | grep -v '^s3$' | tr '\n' ' ')
+    BACKUP_DBS=$(ls "$BACKUP_DIR" | grep -v '^s3' | grep -v '^admin$' | tr '\n' ' ')
     info "   Bancos exportados: $BACKUP_DBS"
+    # O mongodump não reclama do que não consegue ver: sem permissão em
+    # outros bancos ele exporta só os visíveis e sai com sucesso.
+    [ "$PROD_MONGO_SCOPE" = app ] && \
+        warn "   ⚠️  Usando MONGO_URI (usuário de app): só os bancos dele. Defina MONGO_BACKUP_URI pra pegar todos."
 else
     error "❌ Falha no backup MongoDB"
     exit 1
@@ -141,9 +156,10 @@ if $HAS_PROD_S3; then
     # A origem pode ser um servico do compose (ex.: migrar do Garage local).
     s3_ensure_service "$PROD_S3_HOST" || warn "⚠️  S3 de origem local nao ficou pronto"
     s3_rclone prod "$PROD_S3_HOST" "$PROD_S3_KEY" "$PROD_S3_SECRET" "$PROD_S3_REGION" \
-        -v "$(pwd)/$BACKUP_DIR/s3:/data" -- sync prod: /data --fast-list -q 2>/dev/null \
-        && log "✅ Backup S3 concluído" \
-        || warn "⚠️  Falha no backup S3 (continuando sem arquivos S3)"
+        -v "$(pwd)/$BACKUP_DIR/s3:/data" -- sync prod: /data --fast-list -q 2>"$BACKUP_DIR/s3-erro.log" \
+        && { log "✅ Backup S3 concluído"; rm -f "$BACKUP_DIR/s3-erro.log"; } \
+        || { warn "⚠️  Falha no backup S3 (continuando sem arquivos S3):"
+             tail -5 "$BACKUP_DIR/s3-erro.log" | sed 's/^/      /'; }
 else
     warn "⚠️  Backup S3 ignorado (S3_HOST/S3_KEY/S3_SECRET ausentes no config de produção)"
 fi
