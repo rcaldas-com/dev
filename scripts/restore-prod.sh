@@ -38,6 +38,15 @@ get_env_var()    { grep "^$1=" .env 2>/dev/null | cut -d'=' -f2- | tr -d '"'; }
 # shellcheck source=lib-s3.sh
 source "$(dirname "$0")/lib-s3.sh"
 
+# Imagem só pra rodar mongodump/mongorestore/mongosh. Mesma versão do
+# servidor (prod e o compose de dev usam mongo:8.0), e é a que já está em
+# cache nos hosts: era mongo:7, que não estava baixada no tp, e o pull
+# anônimo do Docker Hub caiu no limite (429) e derrubou o backup inteiro.
+MONGO_IMAGE="${MONGO_IMAGE:-mongo:8.0}"
+
+# Senha nunca no terminal: o log ia junto pra onde a saída fosse colada.
+mask_uri() { echo "$1" | sed -E 's|(://[^:/@]+):[^@]*@|\1:***@|'; }
+
 # Remove o caminho do banco do URI para conectar ao servidor inteiro
 # mongodb://user:pass@host:port/dbname?params -> mongodb://user:pass@host:port/?params
 server_uri() {
@@ -99,9 +108,9 @@ MONGO_USER="${MONGO_CREDS[0]}"
 MONGO_PASS="${MONGO_CREDS[1]}"
 
 log "🚀 Iniciando restauração completa de produção..."
-info "   Mongo prod:  $PROD_SERVER_URI"
+info "   Mongo prod:  $(mask_uri "$PROD_SERVER_URI")"
 $IS_EXTERNAL_MONGO \
-    && info "   Mongo local: $LOCAL_SERVER_URI (porta do projeto car — certifique-se de que o car está rodando)" \
+    && info "   Mongo local: $(mask_uri "$LOCAL_SERVER_URI") (porta do projeto car — certifique-se de que o car está rodando)" \
     || info "   Mongo local: via rede $COMPOSE_NET"
 $HAS_PROD_S3 \
     && info "   S3 prod:     $PROD_S3_HOST" \
@@ -112,7 +121,7 @@ mkdir -p "$BACKUP_DIR"
 # === FASE 1: BACKUP MONGODB (TODOS OS BANCOS) ===
 log "📥 Fazendo backup do MongoDB de produção (todos os bancos)..."
 if docker run --rm --user "$(id -u):$(id -g)" \
-    -v "$(pwd)/$BACKUP_DIR:/backup" mongo:7 \
+    -v "$(pwd)/$BACKUP_DIR:/backup" "$MONGO_IMAGE" \
     mongodump --uri="$PROD_SERVER_URI" --out="/backup" --gzip --quiet; then
     log "✅ Backup MongoDB concluído"
     BACKUP_DBS=$(ls "$BACKUP_DIR" | grep -v '^s3$' | tr '\n' ' ')
@@ -141,7 +150,7 @@ fi
 
 # === FASE 3: PREPARAR SERVIÇOS LOCAIS ===
 if $IS_EXTERNAL_MONGO; then
-    warn "⏭️  MongoDB em $LOCAL_SERVER_URI (porta do projeto car no host)"
+    warn "⏭️  MongoDB em $(mask_uri "$LOCAL_SERVER_URI") (porta do projeto car no host)"
     info "   Para garantir conectividade: cd ~/car && docker compose up -d mongo"
 else
     log "🔄 Reiniciando serviços locais..."
@@ -155,7 +164,7 @@ fi
 # === FASE 4: AGUARDAR MONGODB LOCAL ===
 log "⏳ Aguardando MongoDB local..."
 for i in {1..30}; do
-    if docker run --rm $MONGO_NET_ARGS mongo:7 \
+    if docker run --rm $MONGO_NET_ARGS "$MONGO_IMAGE" \
         mongosh "$LOCAL_SERVER_URI" --eval "db.runCommand('ping')" --quiet >/dev/null 2>&1; then
         break
     fi
@@ -176,7 +185,7 @@ fi
 # === FASE 5: RESTAURAR MONGODB ===
 log "📤 Restaurando MongoDB (substituindo todos os dados existentes)..."
 if docker run --rm $MONGO_NET_ARGS \
-    -v "$(pwd)/$BACKUP_DIR:/backup" mongo:7 \
+    -v "$(pwd)/$BACKUP_DIR:/backup" "$MONGO_IMAGE" \
     mongorestore --uri="$LOCAL_SERVER_URI" --gzip --drop \
         --nsExclude="admin.*" --nsExclude="local.*" --nsExclude="config.*" \
         "/backup" --quiet; then
@@ -215,7 +224,7 @@ log "📊 Verificando dados importados..."
 sleep 3
 
 info "📊 MongoDB — todos os bancos restaurados:"
-docker run --rm $MONGO_NET_ARGS mongo:7 \
+docker run --rm $MONGO_NET_ARGS "$MONGO_IMAGE" \
     mongosh "$LOCAL_SERVER_URI" --quiet --eval "
     const dbs = db.getMongo().getDB('admin')
         .adminCommand({ listDatabases: 1 }).databases
