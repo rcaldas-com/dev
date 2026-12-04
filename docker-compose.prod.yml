@@ -18,7 +18,13 @@ services:
     restart: unless-stopped
     ports:
       - "8611:3000"
-    env_file: .env
+    # .env e' comum a web/car/wallet/emailer; .env.web tem o que SO' o web usa
+    # (hoje: Cloudflare do DDNS). Segredo novo de um app so' vai no arquivo
+    # dele -- no .env ele vaza pra todo container, como na invasao do wallet
+    # em 02/12/2026. Modelo de cada arquivo: env-example.
+    env_file:
+      - .env
+      - .env.web
     environment:
       - HOSTNAME=0.0.0.0
     networks:

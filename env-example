@@ -101,14 +101,20 @@ BACKUP_S3_HOST=
 BACKUP_S3_KEY=
 BACKUP_S3_SECRET=
 
-# ═══════════════ Cloudflare (DDNS centralizado + purge de cache) ═══════════════
-# Atualiza o AAAA de cada host com ddnsEnabled=true (ver lib/monitor.ts).
-CF_TOKEN=
-CF_ZONE_ID=
-# Token SEPARADO do CF_TOKEN acima — escopo de purge de cache é diferente
-# do de DNS, e o CF_TOKEN do DDNS não cobre isso (testado: dá Authentication
-# error).
-CF_PURGE_TOKEN=
+# ═══════════════ Cloudflare — NÃO vai neste arquivo ═══════════════
+# Desde 04/12/2026 os tokens da Cloudflare saíram do .env comum (que é
+# env_file de web, car, wallet e emailer — todo container via todo segredo):
+#
+# .env.web  (env_file extra só do `web` em produção)
+#   CF_TOKEN=     DDNS do Monitor: atualiza o AAAA dos hosts com ddnsEnabled
+#                 (web/lib/monitor.ts). Token: Zone → DNS → Edit, só a zona
+#                 rcaldas.com, filtro de IP do us.
+#   CF_ZONE_ID=
+#
+# .env.ops  (de nenhum container; uso manual no us — ver site/SITE.md)
+#   CF_PURGE_TOKEN=  purge de cache no deploy do site. Token: Zone → Cache
+#                    Purge → Purge, só a zona rcaldas.com, filtro de IP do us.
+#   CF_ZONE_ID=
 
 # ═══════════════ GitHub (CI/CD) ═══════════════
 # lib/promote.ts usa isso pra escrever a tag nova no docker-compose.prod.yml
