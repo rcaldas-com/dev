@@ -74,7 +74,7 @@ services:
     depends_on:
       - redis
   site:
-    image: registry.rcaldas.com/rcaldas/site:4ea4542-b2612010620
+    image: registry.rcaldas.com/rcaldas/site:cdcb41d
     restart: unless-stopped
     ports:
       - "8615:80"   # 8614 ja e' o rcaldas-static
