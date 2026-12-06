@@ -21,3 +21,7 @@
 [submodule "ccxt"]
 	path = ccxt
 	url = git@github.com:rcaldas-com/ccxt.git
+[submodule "efi"]
+	path = efi
+	url = https://github.com/rcaldas-com/efi.git
+	branch = main

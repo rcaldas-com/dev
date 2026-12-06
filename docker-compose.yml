@@ -120,6 +120,38 @@ services:
       - ./site/next.config.js:/app/next.config.js
       - ./site/package.json:/app/package.json
       - ./site/package-lock.json:/app/package-lock.json
+  # EFI (efi.rcaldas.com): painel/log da Speeduino e do OBD2 no navegador.
+  # Estático, sem build: src/ montado num nginx. O diretório inteiro (não
+  # arquivo a arquivo) pra edição com rename do editor não prender o inode.
+  # Precisa de contexto seguro pro WebSerial/WebUSB: abrir por
+  # http://localhost:8420, não pelo IP.
+  efi:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - 8420:80
+    volumes:
+      - ./efi/src:/usr/share/nginx/html:ro
+      - ./efi/nginx.dev.conf:/etc/nginx/conf.d/default.conf:ro
+  # Backend da tela de firmware do efi (/api/fw/): fw.py + PlatformIO, do
+  # repo obd2 (fica lá com os builds e o clone da Speeduino). Só dev por
+  # enquanto. Roda com o uid do dono do repo (builds e inventário ficam
+  # dele) e com o firmware montado no MESMO caminho absoluto do host — os
+  # worktrees do git guardam caminho absoluto.
+  efi-fw:
+    build: ${FW_DIR:-/var/rcaldas/obd2/firmware}/docker
+    image: speeduino-fw:local
+    restart: unless-stopped
+    user: "${FW_UID:-8484}:${FW_GID:-4}"
+    environment:
+      - FW_IN_DOCKER=1
+      - HOME=/tmp
+    volumes:
+      - ${FW_DIR:-/var/rcaldas/obd2/firmware}:${FW_DIR:-/var/rcaldas/obd2/firmware}
+      # fuso do host: o nome da build leva a data, e a imagem slim é UTC
+      - /etc/localtime:/etc/localtime:ro
+    working_dir: ${FW_DIR:-/var/rcaldas/obd2/firmware}
+    command: ["python3", "server.py"]
   ccxt:
     build:
       context: ./ccxt
