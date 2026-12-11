@@ -167,7 +167,7 @@ services:
     # processamento por worker. Precisa de imagem nova -- app.py e' assado na
     # imagem (so' os templates sao montados), entao ficar no 1.5 rodaria o
     # worker antigo sem nenhum aviso.
-    image: registry.rcaldas.com/rcaldas/emailer:aa37382
+    image: registry.rcaldas.com/rcaldas/emailer:aa37382-b2612111811
     restart: unless-stopped
     env_file: .env
     networks:
