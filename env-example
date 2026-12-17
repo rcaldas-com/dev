@@ -114,10 +114,13 @@ BACKUP_S3_SECRET=
 # Não há token de purge de cache: o purge depois de publicar o site é feito
 # à mão no painel da Cloudflare (decisão de 17/12/2026; ver site/SITE.md).
 
-# ═══════════════ GitHub (CI/CD) ═══════════════
-# lib/promote.ts usa isso pra escrever a tag nova no docker-compose.prod.yml
-# quando um build é promovido.
-GITHUB_TOKEN=
+# ═══════════════ GitHub (CI/CD) — NÃO vai neste arquivo ═══════════════
+# Desde 17/12/2026 o GITHUB_TOKEN mora no .env.web (só o `web` usa):
+#   GITHUB_TOKEN=  web/lib/promote.ts lê o compose/commit do main (reconciliação)
+#                  e grava a tag nova no docker-compose.prod.yml ao promover.
+#                  Token fine-grained: só rcaldas-com/dev e rcaldas-com/bndes_dev,
+#                  Contents: Read and write (+ Metadata: Read). Os repos dos apps
+#                  são clonados pelo worker com credencial própria, não com este.
 
 # ═══════════════ Mailu (provisionamento de conta de email) ═══════════════
 # /init cria uma conta forward-only no Mailu via este endpoint, autenticado
