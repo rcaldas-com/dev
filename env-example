@@ -111,10 +111,8 @@ BACKUP_S3_SECRET=
 #                 rcaldas.com, filtro de IP do us.
 #   CF_ZONE_ID=
 #
-# .env.ops  (de nenhum container; uso manual no us — ver site/SITE.md)
-#   CF_PURGE_TOKEN=  purge de cache no deploy do site. Token: Zone → Cache
-#                    Purge → Purge, só a zona rcaldas.com, filtro de IP do us.
-#   CF_ZONE_ID=
+# Não há token de purge de cache: o purge depois de publicar o site é feito
+# à mão no painel da Cloudflare (decisão de 17/12/2026; ver site/SITE.md).
 
 # ═══════════════ GitHub (CI/CD) ═══════════════
 # lib/promote.ts usa isso pra escrever a tag nova no docker-compose.prod.yml
