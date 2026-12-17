@@ -17,6 +17,11 @@ AUTH_TRUST_HOST=http://localhost:8001
 # Gere com: openssl rand -base64 48
 AUTH_SECRET=
 
+# Administrador principal (web e wallet): sempre tem papel de admin e não pode
+# ser excluído, rebaixado, ter o email trocado nem ser personificado. Vazio =
+# ninguém é admin principal. Fica aqui (comum) porque web e wallet leem.
+MASTER_ADMIN_EMAIL=
+
 # ═══════════════ Banco ═══════════════
 MONGO_URI=mongodb://user:password@mongo/rcaldas?authSource=admin
 
@@ -116,6 +121,8 @@ BACKUP_S3_SECRET=
 
 # ═══════════════ GitHub (CI/CD) — NÃO vai neste arquivo ═══════════════
 # Desde 17/12/2026 o GITHUB_TOKEN mora no .env.web (só o `web` usa):
+#   ALERT_EMAIL=   destino dos avisos operacionais (incidentes do Monitor,
+#                  aprovação de chave de túnel). Vazio = aviso não sai (loga erro).
 #   GITHUB_TOKEN=  web/lib/promote.ts lê o compose/commit do main (reconciliação)
 #                  e grava a tag nova no docker-compose.prod.yml ao promover.
 #                  Token fine-grained: só rcaldas-com/dev e rcaldas-com/bndes_dev,
