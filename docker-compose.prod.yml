@@ -102,6 +102,29 @@ services:
           memory: 128M   # nginx servindo arquivo estatico: nao precisa de mais
         reservations:
           memory: 16M
+  # EFI (efi.rcaldas.com): painel/log da Speeduino e do OBD2. App estatico
+  # -- nginx servindo HTML/JS; toda a conversa com o hardware (WebUSB/Web
+  # Serial) acontece no navegador. Sem banco, Redis, login nem env_file:
+  # nao ha segredo nenhum que este container precise ver.
+  efi:
+    image: registry.rcaldas.com/rcaldas/efi:3543f5a0
+    restart: unless-stopped
+    ports:
+      - "8618:80"
+    logging:
+      driver: syslog
+      options:
+        syslog-address: "tcp://127.0.0.1:514"
+        tag: "efi"
+    deploy:
+      resources:
+        limits:
+          # Medido: o nginx do site, mesmo papel, usa ~2,5MiB no us (2
+          # nucleos = 2 workers). No bag (12 workers) a imagem do efi deu
+          # 16,5MiB -- o teto cobre ate isso com folga.
+          memory: 32M
+        reservations:
+          memory: 8M
   wallet:
     image: registry.rcaldas.com/rcaldas/wallet:864b742
     restart: unless-stopped
