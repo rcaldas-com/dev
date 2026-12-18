@@ -99,12 +99,28 @@ LOG_ALERT_TOKEN=
 # Só sobrescreva se o app mudar de hostname.
 # MONITOR_WEBHOOK_URL=https://web.rcaldas.com/api/log-alert
 
-# ═══════════════ Backup offsite (restic) ═══════════════
+# ═══════════════ Backup offsite (restic) — NÃO vai neste arquivo ═══════════════
 # Bucket SEPARADO de proposito do S3_* de produção acima, que guarda o dado
 # a ser copiado — nunca o mesmo bucket que guarda o que se está copiando.
-BACKUP_S3_HOST=
-BACKUP_S3_KEY=
-BACKUP_S3_SECRET=
+#
+# .env.web
+#   BACKUP_S3_HOST=    endpoint, só pra /setup-backup-runner montar o
+#                      RESTIC_REPOSITORY (não é segredo).
+#   BACKUP_S3_BUCKET=  opcional (default rcaldas-backup)
+#   BACKUP_S3_REGION=  opcional (default us-east-1)
+#
+# A CHAVE do bucket não fica em servidor nenhum além do runner:
+# /etc/rcaldas-backup/s3.env no bag (600, root). Até 17/12/2026 ela ia no
+# script servido por /setup-backup-runner, que é GET público.
+#
+# Usuário da Wasabi com política CUSTOM (Policies → Create Policy), não as
+# prontas — essas valem pra conta inteira:
+#   {"Version":"2012-10-17","Statement":[
+#     {"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation"],
+#      "Resource":"arn:aws:s3:::rcaldas-backup"},
+#     {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],
+#      "Resource":"arn:aws:s3:::rcaldas-backup/*"}]}
+# DeleteObject é necessário: o restic apaga lock e o prune da retenção.
 
 # ═══════════════ Cloudflare — NÃO vai neste arquivo ═══════════════
 # Desde 04/12/2026 os tokens da Cloudflare saíram do .env comum (que é
