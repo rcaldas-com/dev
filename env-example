@@ -145,6 +145,19 @@ LOG_ALERT_TOKEN=
 #                  Contents: Read and write (+ Metadata: Read). Os repos dos apps
 #                  são clonados pelo worker com credencial própria, não com este.
 
+# ═══════════════ Car: firmware da Speeduino — NÃO vai neste arquivo ═══════════════
+# .env.car  (env_file extra só do `car`, em produção e em dev; em dev é opcional)
+#   EFI_PUBLISH_TOKEN=  libera POST /api/efi/releases (entrada de versões de
+#                       firmware; chegam como rascunho, publicar é no admin).
+#                       Quem chama: obd2/firmware/fw.py enviar (Bearer).
+#                       openssl rand -hex 32; dev ≠ produção. Sem ele a rota dá
+#                       401 e o resto (inclusive o gravador) funciona. Trocar:
+#                       novo valor + recriar o car; não derruba sessão.
+#   EFI_ORIGINS=        opcional, não é segredo: origens (vírgula) que podem
+#                       chamar a API do gravador (CORS) e voltar do login.
+#                       Padrão: https://efi.rcaldas.com (+ http://localhost:8420
+#                       em dev). O efi é estático e não lê nenhuma das duas.
+
 # Mailu: sem variáveis. A API do Mailu foi DESLIGADA em 17/12/2026 (API=false
 # no /mailu/mailu.env) — o único uso era /api/mailu-account, removido em
 # 24/08/2026 junto com o relay de email dos hosts.

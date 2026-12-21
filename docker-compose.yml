@@ -79,7 +79,13 @@ services:
       context: car/
       dockerfile: Dockerfile.dev
     restart: unless-stopped
-    env_file: .env
+    # .env.car: o que so' o car usa (EFI_PUBLISH_TOKEN), igual em producao.
+    # Opcional aqui pra um clone novo subir sem ele (a rota de entrada de
+    # firmware responde 401 e o resto funciona). Modelo: env-example.
+    env_file:
+      - .env
+      - path: .env.car
+        required: false
     environment:
       # O .env e' um so' pra stack inteira. Estes sao os UNICOS valores que
       # precisam divergir entre os apps -- conferido comparando o env real

@@ -54,7 +54,11 @@ services:
     restart: unless-stopped
     ports:
       - "8612:3000"
-    env_file: .env
+    # .env.car: o que SO' o car usa (hoje: EFI_PUBLISH_TOKEN, entrada de
+    # versoes de firmware da Speeduino). Mesma regra do .env.web acima.
+    env_file:
+      - .env
+      - .env.car
     environment:
       - AUTH_TRUST_HOST=https://car.rcaldas.com
       - TITLE=Car App
