@@ -107,7 +107,7 @@ services:
   # Serial) acontece no navegador. Sem banco, Redis, login nem env_file:
   # nao ha segredo nenhum que este container precise ver.
   efi:
-    image: registry.rcaldas.com/rcaldas/efi:3dd73c9
+    image: registry.rcaldas.com/rcaldas/efi:ec006b1
     restart: unless-stopped
     ports:
       - "8618:80"
