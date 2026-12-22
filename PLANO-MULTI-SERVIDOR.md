@@ -42,8 +42,14 @@ Mongo (3.2), como agora.
 
 ## 2. A restrição que decide a divisão: latência entre app e banco
 
-Medido em 21/12: tp (perto de SP) → us **~160 ms** de ping; tp → Vultr SP
-**13 ms**.
+Medido em 21/12 com o `srv_disk_test.sh` (ping médio):
+
+| de → para | us | Vultr SP |
+|---|---|---|
+| bag (casa, interior de SP) | **203 ms**, jitter 9 | **12,5 ms** |
+| us (Linode, costa leste dos EUA) | — | **118 ms** |
+
+O speedtest do us escolheu um servidor na Virgínia.
 
 Uma página Next.js renderizada no servidor faz várias consultas ao Mongo,
 uma depois da outra. Com o app em SP e o banco no us, cada consulta custa
