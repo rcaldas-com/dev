@@ -1,7 +1,8 @@
 # Plano: segundo servidor de produção (Vultr SP) e failover entre os dois
 
-21/12/2026. **Proposta** — nada implementado ainda, exceto a medição de
-host (`live/bin/srv_disk_test.sh` → seção "Desempenho" em `/monitor/<host>`).
+21/12/2026, revisado em 22/12. **Proposta** — nada implementado ainda,
+exceto a medição de host (`live/bin/srv_disk_test.sh` → seção "Desempenho"
+em `/monitor/<host>`) e o iperf3 autenticado no us (seção 6).
 
 ## 0. Decisões até aqui
 
@@ -57,33 +58,47 @@ uma depois da outra. Com o app em SP e o banco no us, cada consulta custa
 tudo no us**. A divisão "front em SP, backend no us" só funciona pro que é
 front de verdade: estático, ou que fala com o backend em poucas chamadas
 grandes. Nos nossos apps isso é só o efi e o site, que a Cloudflare já
-pode servir do cache de borda. Movê-los ganha pouco.
+serve do cache de borda.
 
-**Divisão eficiente: vertical, por stack.** Cada stack mora inteira (apps e
-banco primário) num servidor, e o outro servidor é o standby dela:
+**Divisão eficiente: vertical, app completo em cada região** (decidido em
+22/12). A unidade que se posiciona é **app + o banco dele**, nunca o app
+separado do banco. A regra:
 
-| | primário | standby (frio) |
-|---|---|---|
-| projeto novo | **SP** (perto dos clientes) | us |
-| rcaldas, bndes | **us** | SP |
+- **público geral → SP** (perto dos clientes);
+- **interno, admin e observabilidade → us**.
+
+O outro servidor é o standby frio de cada um:
+
+| | primário | standby (frio) | por quê |
+|---|---|---|---|
+| projeto novo | **SP** | us | público geral |
+| bndes (bolo) | **SP** | us | público geral — *conferir se o banco dele já é separado da rcaldas* |
+| efi, site | **SP** | us | público geral; estáticos, podem até ficar ativo-ativo |
+| web (Monitor, admin, módulos pessoais) | **us** | SP | interno |
+| car, wallet, ccxt | **us** | SP | uso pessoal — *confirmar o car* |
+| Grafana/Loki, registry, Mailu | **us** | — | observabilidade e infra; SP manda log pro us |
+| emailer, backup, build (bag) | qualquer lado | — | tolerantes a latência |
+
+Apps que compartilham **um banco** andam juntos. Hoje car, wallet e web usam
+o mesmo Mongo da rcaldas. Se um deles precisar ir pra SP sem os outros, ele
+ganha antes um replica set próprio (seção 3.2).
 
 Um standby frio tem os dados replicando, as imagens já baixadas e os apps
 **parados**. Cada servidor roda a sua carga, mais um Mongo secundário e o
 compose pronto da outra. É isso que evita "continuar com os recursos
 estourados".
 
-Outras peças:
-- **Estáticos (efi, site):** ativo-ativo nos dois servidores (8–32 MB
-  cada).
-- **Tolerantes a latência:** emailer, backup e build (bag) podem morar em
-  qualquer lado.
-- **Observabilidade (Grafana/Loki):** deveria sair do us de qualquer
-  jeito. Hoje, se o us cai, cai junto o que mostraria por que ele caiu. Vai
-  pra SP, e o us passa a mandar log pra lá (o rsyslog já tem fila em
-  disco).
-- **Se a maioria dos usuários da rcaldas for brasileira,** inverter
-  depois (rcaldas primária em SP) é só trocar a prioridade no replica set e
-  a ordem no balanceador.
+**Grafana/Loki no us: o furo e o remendo.** Se o us cai, cai junto o que
+mostraria por que ele caiu. Remendos, nenhum deles caro:
+- o alerta de "us fora" vem do LB da Cloudflare (seção 3.1), não do
+  Monitor;
+- SP manda log pro us pelo WireGuard com fila em disco no rsyslog (já
+  existe), então nada se perde enquanto o us está fora — só fica atrasado;
+- o agente de SP continua reportando, e o Monitor, se tiver ido pra SP no
+  failover, mostra.
+
+**Inverter depois é barato:** mover uma stack de lado é trocar a prioridade
+no replica set e a ordem do pool no balanceador.
 
 ## 3. Failover: dois mecanismos independentes, nenhum dentro dos servidores
 
@@ -98,7 +113,7 @@ seguinte:
 - verifica a saúde de cada origem a partir das bordas da própria Cloudflare;
 - organiza as origens em pools, um por servidor;
 - define, por hostname, a ordem dos pools: `car.rcaldas.com` → [us, sp], o
-  app novo → [sp, us];
+  app novo e o bndes → [sp, us];
 - troca de pool na hora, sem TTL de DNS, porque o registro é proxied.
 
 Custo: a partir de ~US$ 5/mês, mais origem ou região de checagem extra
@@ -120,7 +135,9 @@ com partição de rede: refaz mal o que o LB entrega pronto por US$ 5.
 
 - `rs-rcaldas`: primário no us (priority 2), secundário em SP (priority 1),
   árbitro no bag.
-- `rs-<novo>`: primário em SP, secundário no us, árbitro no bag.
+- `rs-<novo>` e `rs-bndes`: primário em SP, secundário no us, árbitro no
+  bag. Se o bndes ainda divide o mongod com a rcaldas, separar é o primeiro
+  passo dele (dump/restore pra um replica set próprio).
 - **Dois mongod por servidor:** o primário da sua stack e o secundário da
   outra. O secundário roda com `--wiredTigerCacheSizeGB 0.25` e custa disco
   mais ~300–400 MB de RAM, não a stack inteira.
@@ -186,19 +203,20 @@ consenso. A cada heartbeat, o agente pergunta ao mongod local de cada stack
 | 10 | **Medição de host** ✅ feito | `srv_disk_test.sh`, `monitor_benchmarks` |
 | 11 | **NOVO-PROJETO.md**: seção "stack com standby" | doc |
 
-O próprio Monitor mora na rcaldas e faz failover junto: vai pra SP se o us
-cair. Nessa janela, o alerta vem do LB da Cloudflare.
+O próprio Monitor mora na rcaldas, no us, e faz failover junto: vai pra SP
+se o us cair. Nessa janela, o alerta vem do LB da Cloudflare, e o
+Grafana/Loki fica fora até o us voltar (os logs esperam na fila).
 
 ## 5. Fases
 
 | fase | o quê | pronto quando |
 |---|---|---|
-| F0 | medir: Vultr por hora + `srv_disk_test.sh` em us, bag e Vultr; iperf3 us↔Vultr (ver 6) | números lado a lado em `/monitor/<host>` |
+| F0 | medir: Vultr por hora + `srv_disk_test.sh` (modo completo) em us, bag e Vultr; iperf3 até o us já funciona (ver 6) | números lado a lado em `/monitor/<host>` |
 | F1 | provisionar SP: `/init`, agente, nftables; malha WireGuard us↔sp↔bag | ping e iperf3 pelo túnel |
-| F2 | stack nova inteira em SP (primário, ainda sem standby) + item 1 do Monitor | deploy pela pipeline só em SP |
+| F2 | stack nova inteira em SP (primário, ainda sem standby) + item 1 do Monitor; depois bndes, efi e site | deploy pela pipeline só em SP |
 | F3 | replica sets + árbitro, profile `apps`, standby frio dos dois lados (itens 2, 3, 6) | lag visível no Monitor |
 | F4 | Cloudflare LB + `/api/health` + probe por origem (itens 4, 5, 8); **teste de failover real** (desligar o us em horário combinado) | troca sozinha e volta pelo botão |
-| F5 | Grafana/Loki pra SP | logs do us visíveis com o us fora |
+| F5 | log de SP → Loki do us pelo WireGuard (rsyslog com fila em disco) | logs de SP no Grafana; nada perdido num corte do túnel |
 | F6 | Kubernetes: um cluster kubeadm por região, CNI com WireGuard; o reconciliador troca `compose up` por `kubectl apply` (CICD.md, "O que porta pro Kubernetes") | — |
 
 Custos a confirmar no painel: Vultr 2 vCPU/4 GB ~US$ 20–24/mês, Cloudflare
@@ -206,14 +224,25 @@ LB ~US$ 5+/mês, árbitro numa 3ª região (opcional) ~US$ 2,50–5/mês.
 
 ## 6. iperf3 até o us
 
-O nftables do us descarta portas não liberadas (5201 dá timeout de fora).
-Para medir até o us **antes** do WireGuard:
-- set no nftables com os IPs da VPS de teste (v4 e v6, com `timeout` para
-  expirar sozinho) e uma regra aceitando `tcp dport 5201` só desse set;
-- `iperf3 -s` no us enquanto durar o teste.
+**Feito em 22/12.** `iperf3-bench.service` no us, porta **7799**:
+- fica dentro da faixa 7700–7799 que o nftables já abre (túneis da frota),
+  então não precisou de regra nova;
+- o Monitor não aloca a 7799 pra túnel (`IPERF_BENCH_PORT` em
+  `lib/monitor.ts`); os túneis vão de 7701 a 7798;
+- exige **usuário e senha** (autenticação RSA do próprio iperf3), senão
+  seria um servidor de banda aberto pra qualquer um que varresse a porta;
+- roda com `DynamicUser` e sandbox do systemd; a chave privada e o hash da
+  senha entram por `LoadCredential` a partir de `/etc/iperf3-bench` (root
+  600).
 
-O script já tenta `us.rcaldas.com:5201` e avisa "porta fechada" sem
-quebrar.
+**Credencial de cliente:** `/etc/rcaldas-agent/iperf-bench/` (cliente.cred
+e publica.pem, root 600), já copiada pro bag e pro tp. Num host novo, o
+comando de cópia está no `-h` do script. **Nunca** em `live/`: o `/init`
+embute `live/bin` no script público.
+
+Primeira medida, bag ↔ us: envio 154 Mbps (1 fluxo) e 240 Mbps (4 fluxos),
+recepção 33 Mbps (1 fluxo) e 250 Mbps (4). O 1 fluxo na recepção é o que
+200 ms de ida e volta fazem com uma janela TCP só.
 
 **Depois do WireGuard,** o iperf3 roda pelo IP do túnel
 (`--iperf 10.x.x.x`), sem abrir nada para a internet. É exatamente a banda
