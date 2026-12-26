@@ -52,7 +52,7 @@ services:
     depends_on:
       - redis
   car:
-    image: registry.rcaldas.com/rcaldas/car:14418fc
+    image: registry.rcaldas.com/rcaldas/car:cf6285b
     restart: unless-stopped
     ports:
       - "8612:3000"
