@@ -18,12 +18,15 @@ services:
     restart: unless-stopped
     ports:
       - "8611:3000"
-    # .env e' comum a web/car/wallet/emailer; .env.web tem o que SO' o web usa
-    # (hoje: Cloudflare do DDNS). Segredo novo de um app so' vai no arquivo
-    # dele -- no .env ele vaza pra todo container, como na invasao do wallet
-    # em 02/12/2026. Modelo de cada arquivo: env-example.
+    # .env e' comum a web/car/wallet (so' o que nao e' segredo + MONGO_URI,
+    # ate cada app ter usuario proprio no Mongo); .env.auth tem o AUTH_SECRET,
+    # que web/car/wallet precisam com o MESMO valor (SSO em .rcaldas.com);
+    # .env.web tem o que SO' o web usa. Segredo novo de um app so' vai no
+    # arquivo dele -- no .env ele vaza pra todo container, como na invasao do
+    # wallet em 02/12/2026. Separado em 26/12/2026. Modelo: env-example.
     env_file:
       - .env
+      - .env.auth
       - .env.web
     environment:
       - HOSTNAME=0.0.0.0
@@ -58,6 +61,7 @@ services:
     # versoes de firmware da Speeduino). Mesma regra do .env.web acima.
     env_file:
       - .env
+      - .env.auth
       - .env.car
     environment:
       - AUTH_TRUST_HOST=https://car.rcaldas.com
@@ -136,6 +140,7 @@ services:
       - "8613:3000"
     env_file:
       - .env
+      - .env.auth
       - .env.wallet
     # Logs deste servico no coletor central do proprio us (ver
     # /etc/rsyslog.d/05-docker-services.conf) -- ate agora so tinhamos
@@ -198,7 +203,10 @@ services:
     # worker antigo sem nenhum aviso.
     image: registry.rcaldas.com/rcaldas/emailer:aa37382-b2612211208
     restart: unless-stopped
-    env_file: .env
+    # SO' o .env.emailer: SMTP_*, REDIS_URL, TITLE e AUTH_TRUST_HOST. Ate
+    # 26/12/2026 carregava o .env inteiro (Mongo, AUTH_SECRET, S3) sem usar
+    # nada disso.
+    env_file: .env.emailer
     networks:
       - default
       - mailu_default
@@ -325,12 +333,16 @@ services:
     # `environment:` explicito em vez do `env_file: .env` que os apps usam:
     # aquele despeja TODAS as variaveis no container, o que colocaria
     # MONGO_URI, CF_TOKEN e afins dentro do Grafana sem nenhuma necessidade.
+    # Os dois segredos (GF_SECURITY_ADMIN_PASSWORD e LOG_ALERT_TOKEN) vem do
+    # .env.grafana, so' dele -- ate 26/12/2026 vinham por interpolacao do
+    # .env comum, que vazava os dois pra todo app. O LOG_ALERT_TOKEN tambem
+    # esta no .env.web (o web confere o webhook); os dois tem que bater.
+    env_file: .env.grafana
     environment:
       # Atras de TLS terminado no HAProxy, sem isto o Grafana monta redirect
       # e URL de asset em http:// e a UI quebra de formas confusas.
       - GF_SERVER_ROOT_URL=https://logs.rcaldas.com
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD:?defina GF_SECURITY_ADMIN_PASSWORD no .env}
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_ANALYTICS_REPORTING_ENABLED=false
       - GF_ANALYTICS_CHECK_FOR_UPDATES=false
@@ -339,9 +351,7 @@ services:
       # dedupe, email so' na transicao e teto por host/hora.
       #
       # Vai por `${VAR}` no arquivo de provisionamento, entao o valor
-      # precisa existir NO AMBIENTE DO GRAFANA -- nao basta estar no .env
-      # do compose. Este bloco e' o que faz a ponte.
-      - LOG_ALERT_TOKEN=${LOG_ALERT_TOKEN:?defina LOG_ALERT_TOKEN no .env}
+      # precisa existir NO AMBIENTE DO GRAFANA: chega pelo env_file acima.
       - MONITOR_WEBHOOK_URL=${MONITOR_WEBHOOK_URL:-https://web.rcaldas.com/api/log-alert}
     volumes:
       - ./monitor/grafana/provisioning:/etc/grafana/provisioning:ro
