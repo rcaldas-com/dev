@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Restore completo de produção: MongoDB (todos os bancos) + S3 (se configurado)
-# Uso: ./scripts/restore-prod.sh ~/.config/rcaldas/restore-prod.env
+# Uso: ./scripts/restore-prod.sh [config]   (padrão: ~/.config/rcaldas/restore-prod.env)
 #
 # O arquivo de config fica FORA do repo, 600, e só com credencial de LEITURA
 # (desde 26/12/2026; antes era o .env.production do repo, com tudo de prod,
@@ -27,15 +27,14 @@ warn() { echo -e "${YELLOW}[$(date +'%H:%M:%S')] $1${NC}"; }
 error(){ echo -e "${RED}[$(date +'%H:%M:%S')] $1${NC}"; }
 info() { echo -e "${BLUE}[$(date +'%H:%M:%S')] $1${NC}"; }
 
-if [ -z "$1" ]; then
-    error "Uso: $0 config-file.env"
+CONFIG_FILE="${1:-$HOME/.config/rcaldas/restore-prod.env}"
+if [ ! -f "$CONFIG_FILE" ]; then
+    error "Arquivo não encontrado: $CONFIG_FILE"
+    error "Uso: $0 [config.env]   (padrão: ~/.config/rcaldas/restore-prod.env)"
     error "Obrigatório: MONGO_BACKUP_URI (ou MONGO_URI)"
     error "Opcional:    S3_HOST, S3_KEY, S3_SECRET"
     exit 1
 fi
-
-CONFIG_FILE="$1"
-[ ! -f "$CONFIG_FILE" ] && { error "Arquivo não encontrado: $CONFIG_FILE"; exit 1; }
 
 BACKUP_DIR="backup-$(date +%Y%m%d-%H%M%S)"
 
