@@ -18,15 +18,14 @@ services:
     restart: unless-stopped
     ports:
       - "8611:3000"
-    # .env e' comum a web/car/wallet (so' o que nao e' segredo + MONGO_URI,
-    # ate cada app ter usuario proprio no Mongo); .env.auth tem o AUTH_SECRET,
-    # que web/car/wallet precisam com o MESMO valor (SSO em .rcaldas.com);
-    # .env.web tem o que SO' o web usa. Segredo novo de um app so' vai no
-    # arquivo dele -- no .env ele vaza pra todo container, como na invasao do
-    # wallet em 02/12/2026. Separado em 26/12/2026. Modelo: env-example.
+    # .env e' comum a web/car/wallet -- e SO' a eles: o que os tres usam
+    # (AUTH_SECRET do SSO em .rcaldas.com, MONGO_URI, INTERNAL_TICK_SECRET, S3)
+    # e o que nao e' segredo. .env.web tem o que SO' o web usa. Segredo novo
+    # de um app so' vai no arquivo dele; nenhum outro servico (emailer,
+    # grafana) le o .env -- ate 26/12/2026 o emailer lia, e a invasao do
+    # wallet em 02/12/2026 mostrou o custo disso. Modelo: env-example.
     env_file:
       - .env
-      - .env.auth
       - .env.web
     environment:
       - HOSTNAME=0.0.0.0
@@ -61,7 +60,6 @@ services:
     # versoes de firmware da Speeduino). Mesma regra do .env.web acima.
     env_file:
       - .env
-      - .env.auth
       - .env.car
     environment:
       - AUTH_TRUST_HOST=https://car.rcaldas.com
@@ -140,7 +138,6 @@ services:
       - "8613:3000"
     env_file:
       - .env
-      - .env.auth
       - .env.wallet
     # Logs deste servico no coletor central do proprio us (ver
     # /etc/rsyslog.d/05-docker-services.conf) -- ate agora so tinhamos
