@@ -1,13 +1,12 @@
 # shellcheck shell=bash
-# Funcoes S3 compartilhadas por restore-prod.sh e restore-local.sh.
+# Funcoes S3 do copiar-dados.sh.
 # Uso: source "$(dirname "$0")/lib-s3.sh", com o cwd na raiz do repo (onde
 # esta o docker-compose.yml de dev).
 #
 # Qualquer S3, dos DOIS lados: o Garage do compose de dev, um provedor publico
-# (Storj, Wasabi, Filebase...) ou algo exposto no host (localhost:porta). O
-# restore-prod tambem serve pra trocar de provedor: o .env local aponta pro
-# provedor NOVO e o config de producao pro atual. Por isso nada aqui conhece
-# nome de servico -- o que decide rede e endereco e' o hostname do endpoint.
+# (Storj, Wasabi, Filebase...) ou algo exposto no host (localhost:porta) --
+# trocar de provedor e' copiar de um perfil pro outro. Por isso nada aqui
+# conhece nome de servico: o que decide rede e endereco e' o hostname.
 
 # Hostname de uma URL (sem esquema, porta ou caminho).
 s3_hostname() { printf '%s' "$1" | sed -E 's#^[a-zA-Z]+://##; s#[:/].*$##'; }
