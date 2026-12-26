@@ -1,9 +1,13 @@
 #!/bin/bash
 
 # Restore completo de produção: MongoDB (todos os bancos) + S3 (se configurado)
-# Uso: ./scripts/restore-prod.sh config-file.env
+# Uso: ./scripts/restore-prod.sh ~/.config/rcaldas/restore-prod.env
 #
-# Variáveis no config-file.env:
+# O arquivo de config fica FORA do repo, 600, e só com credencial de LEITURA
+# (desde 26/12/2026; antes era o .env.production do repo, com tudo de prod,
+# inclusive escrita). Nunca ponha aqui MONGO_URI de app nem chave S3 de escrita.
+#
+# Variáveis no arquivo:
 #   MONGO_BACKUP_URI  usuário com o papel `backup` -- enxerga TODOS os bancos
 #                     do servidor (rcaldas, bndes, ...). Recomendado.
 #   MONGO_URI         alternativa: usuário de um app, que só enxerga o banco

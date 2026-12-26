@@ -1,4 +1,25 @@
 # Copie para .env e preencha. NÃO commite o .env (coberto pelo .gitignore).
+#
+# Em DEV tudo pode ficar neste .env (mais .env.car / .env.wallet opcionais).
+# Em PRODUÇÃO (us, docker-compose.prod.yml) cada segredo mora no arquivo de
+# quem usa — desde a invasão do wallet em 02/12/2026, que levou tudo o que
+# estava no .env comum. Mapa (separado em 26/12/2026):
+#   .env          web, car, wallet: AUTH_SECRET (mesmo valor nos três, SSO),
+#                 MONGO_URI, INTERNAL_TICK_SECRET, S3_*, e o que não é segredo
+#                 (TITLE, DESCRIPTION, AUTH_TRUST_HOST, WALLET_URL, REDIS_URL,
+#                 MASTER_ADMIN_EMAIL, UPLOAD_ROOT, NODE_ENV...)
+#   .env.web      só web: CF_*, GITHUB_TOKEN, ALERT_EMAIL, BACKUP_S3_HOST,
+#                 PROVISION_TOKEN, LOG_ALERT_TOKEN, OPENAI_API_KEY, OCR_MODEL
+#   .env.car      só car: EFI_PUBLISH_TOKEN
+#   .env.wallet   só wallet: MAIN_WALLET, WALLET_SECRETS_KEY, CCXT_URL
+#   .env.emailer  só emailer (que NÃO lê o .env): SMTP_*, REDIS_URL, TITLE,
+#                 AUTH_TRUST_HOST
+#   .env.grafana  só Grafana: GF_SECURITY_ADMIN_PASSWORD, LOG_ALERT_TOKEN (o
+#                 mesmo valor do .env.web)
+# O S3_* ainda está no .env comum porque o backup do bag (dump-s3-sync.sh)
+# lê de lá; sai quando houver uma chave do Storj por app.
+# Arquivo novo: crie com umask 077 (600). Mover variável de arquivo recria o
+# serviço no próximo `docker compose -f docker-compose.prod.yml up -d`.
 
 # ═══════════════ Identidade da aplicação ═══════════════
 TITLE=RCaldas
@@ -77,7 +98,7 @@ OCR_MODEL=gpt-4.1
 # ═══════════════ SMTP (emailer) ═══════════════
 # Sem SMTP_HOST o emailer roda em dry-run: imprime o email no log e não envia.
 # Sem usuário/senha de proposito: em produção o relay é o Mailu, na mesma
-# rede do compose — autenticação não entra em jogo.
+# rede do compose — autenticação não entra em jogo. Produção: .env.emailer.
 SMTP_HOST=
 SMTP_PORT=587
 SMTP_FROM=
@@ -92,16 +113,19 @@ UPLOAD_ROOT=
 
 # ═══════════════ Log centralizado (Grafana) ═══════════════
 # Senha do admin do Grafana em logs.rcaldas.com. É a única credencial da
-# stack de log — Loki e Alloy não são expostos. O compose falha na subida
-# se estiver vazia, de propósito: Grafana sem senha definida cai no
-# admin/admin padrão, e isso ficaria na internet atrás da Cloudflare.
+# stack de log — Loki e Alloy não são expostos. NUNCA suba um Grafana novo
+# sem ela: sem senha definida ele cai no admin/admin padrão, e isso ficaria
+# na internet atrás da Cloudflare. (Até 26/12/2026 o compose recusava subir
+# com ela vazia; vindo de env_file, essa trava não existe mais.)
+# Produção: .env.grafana (env_file só do Grafana). Só vale na criação do
+# banco do Grafana; depois, trocar a senha é pela UI ou grafana-cli.
 GF_SECURITY_ADMIN_PASSWORD=
 
 # ═══════════════ Alerta por conteúdo de log (Fase 2) ═══════════════
 # Segredo compartilhado entre o Grafana (que avalia a regra e manda o
 # webhook) e o endpoint /api/log-alert (que abre o incidente). O endpoint
 # escreve em monitor_incidents e dispara email — não pode ficar aberto.
-# O compose falha na subida se estiver vazio, de propósito.
+# Produção: no .env.grafana E no .env.web, com o mesmo valor.
 LOG_ALERT_TOKEN=
 # Só sobrescreva se o app mudar de hostname.
 # MONITOR_WEBHOOK_URL=https://web.rcaldas.com/api/log-alert
@@ -130,7 +154,7 @@ LOG_ALERT_TOKEN=
 # DeleteObject é necessário: o restic apaga lock e o prune da retenção.
 
 # ═══════════════ Cloudflare — NÃO vai neste arquivo ═══════════════
-# Desde 04/12/2026 os tokens da Cloudflare saíram do .env comum (que é
+# Desde 04/12/2026 os tokens da Cloudflare saíram do .env comum (na época
 # env_file de web, car, wallet e emailer — todo container via todo segredo):
 #
 # .env.web  (env_file extra só do `web` em produção)
@@ -172,7 +196,7 @@ LOG_ALERT_TOKEN=
 # ═══════════════ Provisionamento (/init, /install) ═══════════════
 # Segredo compartilhado do provisionamento (register-tunnel-key, init-auto) —
 # mesmo nível de confiança que authorized_keys já tem (quem busca /init já
-# recebe chave SSH).
+# recebe chave SSH). Produção: .env.web.
 PROVISION_TOKEN=
 
 # ═══════════════ Ambiente ═══════════════
