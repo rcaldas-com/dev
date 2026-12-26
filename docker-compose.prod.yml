@@ -134,7 +134,9 @@ services:
     restart: unless-stopped
     ports:
       - "8613:3000"
-    env_file: .env
+    env_file:
+      - .env
+      - .env.wallet
     # Logs deste servico no coletor central do proprio us (ver
     # /etc/rsyslog.d/05-docker-services.conf) -- ate agora so tinhamos
     # heartbeat de host (CPU/disco/memoria), nenhum log de aplicacao. O
