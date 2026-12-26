@@ -11,6 +11,9 @@ em `/monitor/<host>`) e o iperf3 autenticado no us (seção 6).
 | provedor do 2º servidor | **Vultr, São Paulo** (us continua na Linode) |
 | Kubernetes futuro | **kubeadm próprio**, sem gerenciado; overlay com WireGuard |
 | objetivo | proteção contra queda regional/de provedor **e** dividir carga — sem duplicar a stack inteira dos dois lados |
+| divisão (25/12) | **rcaldas inteira em SP** (Monitor incluído) + projeto novo; **bndes e infra** (Grafana/Loki, Mailu, relay de túneis) no us |
+| dados (25/12) | **um replica set só**, primário em SP, secundário no us, árbitro no bag; car e web seguem no mesmo banco, por projeto |
+| capacidade (25/12) | standby sobe por **prioridade e tamanho medido**, conta refeita a cada heartbeat (3.4) |
 
 ## 1. Por que a Vultr continua valendo com kubeadm
 
@@ -60,81 +63,81 @@ front de verdade: estático, ou que fala com o backend em poucas chamadas
 grandes. Nos nossos apps isso é só o efi e o site, que a Cloudflare já
 serve do cache de borda.
 
-**Divisão eficiente: vertical, app completo em cada região** (decidido em
-22/12). A unidade que se posiciona é **app + o banco dele**, nunca o app
-separado do banco. A regra:
-
-- **público geral → SP** (perto dos clientes);
-- **interno, admin e observabilidade → us**.
-
-O outro servidor é o standby frio de cada um:
+**Divisão (decidida em 25/12): app completo em cada região, um replica set
+só, com o primário em SP**, onde mora quem mais escreve. O outro servidor
+é o standby frio de cada um.
 
 | | primário | standby (frio) | por quê |
 |---|---|---|---|
+| **rcaldas inteira**: web (Monitor), car, wallet, ccxt, emailer, efi, site | **SP** | us | o car é público, os usuários estão no Brasil, e o Monitor é quem mais escreve (heartbeat da frota toda) |
 | projeto novo | **SP** | us | público geral |
-| bndes (bolo) | **SP** | us | público geral; já tem banco e usuário próprios (no mesmo mongod) |
-| car | **SP** | us | público geral — **precisa separar o banco antes** (2.1) |
-| efi, site | **SP** | us | público geral; estáticos, podem até ficar ativo-ativo |
-| web (Monitor, admin, módulos pessoais) | **us** | SP | interno |
-| wallet, ccxt | **us** | SP | uso pessoal |
-| Grafana/Loki, registry, Mailu | **us** | — | observabilidade e infra; SP manda log pro us |
-| emailer, backup, build (bag) | qualquer lado | — | tolerantes a latência |
+| bndes (bolo) | **us** | SP | menos crítico; lê a cópia local e escreve em SP (2.1) |
+| Grafana/Loki/Alloy, Mailu, registry, relay de túneis 7700–7799, coletor rsyslog, webssh/webvnc, RustDesk, patty-site, mysql | **us** | — | infra |
+| backup e build | bag (casa) | — | o bag fica a 12 ms de SP |
 
-Apps que compartilham **um banco** andam juntos, então quem muda de lado
-sozinho precisa ter o banco separado antes.
-
-### 2.1 Car: separar o banco (pode ser feito já, sem SP)
-
-Levantado em 25/12: car, web e wallet usam o **mesmo banco** (`client.db()`
-do mesmo `MONGO_URI`).
-- **Só do car:** brand, car, car_files, car_token, checklist, customer,
-  custom_reports, default_repair, efi_flash, efi_hex, efi_release, file,
-  geocode_cache, repair, repair_categories, revenue, wishcar, wishlist,
-  user_car_access.
-- **Identidade, compartilhada:** `user` e `rcaldas_token`. O car lê no
-  login e **escreve** no cadastro (`register.ts`) e no login (`auth.ts`).
-- **O web toca o banco do car** só no `delete-user.ts`, apagando em cascata
-  wishcar, wishlist e user_car_access.
-
-Passos:
-1. As coleções do car vão pra um banco `car`, com usuário Mongo próprio
-   (como o bndes), ainda no mesmo mongod do us. Janela curta: dump e
-   restore só dessas coleções, com o car parado.
-2. O car ganha uma segunda conexão, só para a identidade (`user` e
-   `rcaldas_token`, no banco da rcaldas). Em SP essa conexão lê do
-   **secundário local** do `rs-us` (`readPreference=nearest`), sem pagar
-   latência; a escrita (cadastro e login, que são raros) vai ao primário no
-   us, ~130 ms.
-3. O `delete-user` do web passa a apagar no banco `car` pela conexão do car.
-4. **Fila de email:** o car põe email no Redis compartilhado. Em SP, ele
-   ganha Redis e emailer locais. O emailer manda pelo Mailu do us e tolera
-   latência.
-
-Depois disso, ir pra SP é mover o banco `car` inteiro pro `rs-sp`, igual ao
-bndes.
+Por que essa é melhor que a versão de 22/12 (web no us):
+- **O Monitor escreve colado no primário.** São heartbeats de toda a frota
+  a cada 30–60 s, results, incidentes e builds.
+- **Carga equilibrada** (docker stats de 25/12):
+  - SP: Mongo primário (~560 MB) mais os apps da rcaldas (~470 MB);
+  - us: cópia do Mongo (~350 MB), bndes (~100 MB), Grafana/Loki/Alloy
+    (~440 MB) e Mailu (~350 MB).
+- **Vigilância cruzada:** o Monitor em SP vigia o us, e o Grafana no us
+  vigia SP. Cada observador fica do outro lado do que observa.
+- **Backup do Mongo mais rápido:** o bag está a 12 ms de SP contra 203 ms do
+  us; o dump de hoje leva 11–17 min.
+- **Um replica set só:**
+  - um mongod por servidor, o que economiza 300–400 MB de RAM em cada lado
+    em relação a dois replica sets;
+  - uma eleição só;
+  - migração sem dump/restore (3.2);
+  - car e web continuam no mesmo banco, como foram projetados: o login
+    compartilhado continua igual e nada precisa ser separado.
 
 Um standby frio tem os dados replicando, as imagens já baixadas e os apps
-**parados**. Cada servidor roda a sua carga, mais um Mongo secundário e o
-compose pronto da outra. É isso que evita "continuar com os recursos
-estourados".
+**parados**. Quanto do standby sobe quando o outro lado cai depende do que
+couber: seção 3.4.
 
-**Grafana/Loki no us: o furo e o remendo.** Se o us cai, cai junto o que
-mostraria por que ele caiu. Remendos, nenhum deles caro:
-- o alerta de "us fora" vem do LB da Cloudflare (seção 3.1), não do
-  Monitor;
-- SP manda log pro us pelo WireGuard com fila em disco no rsyslog (já
-  existe), então nada se perde enquanto o us está fora — só fica atrasado;
-- o agente de SP continua reportando, e o Monitor, se tiver ido pra SP no
-  failover, mostra.
+### 2.1 Quem escreve de longe, e os furos conhecidos
 
-**Inverter depois é barato:** mover uma stack de lado é trocar a prioridade
-no replica set e a ordem do pool no balanceador.
+**bndes no us.**
+- **Leitura:** a cópia local (`readPreference=nearest`).
+- **Escrita:** vai ao primário em SP com `w=majority`. A escrita só volta
+  depois que a cópia do us já tem o dado, então a página seguinte lê o
+  valor novo. Custo: ~240 ms por escrita (a ida a SP mais a confirmação da
+  cópia do us), aceitável para o bndes.
+- **Armadilha do árbitro:** com árbitro (PSA), `w=majority` precisa das duas
+  cópias com dados. Se SP cair, o us vira primário, mas `w=majority` trava,
+  porque sobra uma cópia só. Por isso, no failover, o agente reinicia o
+  bndes com `w=1`: o write concern fica numa variável de env por papel.
+- **Saída futura:** o bag como secundário **com dados** (PSS) em vez de
+  árbitro.
+
+**Bancos legados** (zx, pattycaldas, boragora, crco e outros, no mesmo
+mongod): vão junto pra SP. O que ainda escreve neles a partir do us paga a
+latência. *Levantar quem ainda usa cada um.*
+
+**Alerta com o us fora.** O emailer do Monitor manda pelo Mailu do us. Se
+o us cai, o Monitor vê, mas não consegue mandar email. Cobertura:
+- a notificação do LB da Cloudflare, que não depende de nenhum dos dois;
+- *decidir* um segundo canal no Monitor (ntfy, Telegram) ou um relay SMTP
+  alternativo.
+
+**Registry no us.** O bag empurra imagens pro us a 200 ms, e SP puxa de lá.
+Mover o registry pra SP (17 MB de RAM) acelera build e deploy. O standby já
+tem as imagens. *Sugerido.*
+
+**Túneis e backup de hosts atrás de NAT** continuam passando pelo relay do
+us. Com o us fora, param até ele voltar (aceitável).
+
+**Inverter depois é barato:** mudar o primário de lado é trocar a
+prioridade no replica set e a ordem dos pools no balanceador.
 
 ## 3. Failover: dois mecanismos independentes, nenhum dentro dos servidores
 
 Princípio: quem decide o failover não pode morar no servidor que falhou. O
-Monitor mora no us, dentro da stack rcaldas. Por isso **o Monitor observa e
-mostra, mas não comanda o failover.**
+Monitor mora num dos servidores (SP), dentro da stack rcaldas. Por isso **o
+Monitor observa e mostra, mas não comanda o failover.**
 
 ### 3.1 Tráfego: Cloudflare Load Balancing
 
@@ -142,8 +145,12 @@ Tudo já está atrás do proxy da Cloudflare. O add-on de Load Balancing faz o
 seguinte:
 - verifica a saúde de cada origem a partir das bordas da própria Cloudflare;
 - organiza as origens em pools, um por servidor;
-- define, por hostname, a ordem dos pools: `web.rcaldas.com` → [us, sp];
-  car, bndes, efi, site e o app novo → [sp, us];
+- define, por hostname, a ordem dos pools:
+  - os hostnames da rcaldas (web, `rcaldas.com`, car, wallet, efi, site) e o
+    app novo → [sp, us];
+  - o bndes → [us, sp];
+  - o `up.rcaldas.com` é DNS-only e vai junto do web: LB em modo DNS-only
+    (TTL curto) ou troca manual;
 - troca de pool na hora, sem TTL de DNS, porque o registro é proxied.
 
 Custo: a partir de ~US$ 5/mês, mais origem ou região de checagem extra
@@ -151,33 +158,36 @@ Custo: a partir de ~US$ 5/mês, mais origem ou região de checagem extra
 cai, e esse é o alerta que não depende do us (onde estão o Monitor e o
 Mailu).
 
-**Health endpoint por app:** `GET /api/health` responde 200 só se o app
-está de pé **e** o Mongo local é o primário da stack. Enquanto os apps do
-standby estão parados, o pool dele fica "não saudável", e a Cloudflare só
-manda tráfego pra lá depois que o failover local subiu os apps. Isso amarra
-tráfego e dados sem coordenação extra.
+**Health endpoint por app** (contrato em `HEALTH.md`): `GET /api/health`
+responde 200 só se o app está de pé **e** alcança o primário do Mongo.
+- Enquanto os apps do standby estão parados, o pool dele fica "não
+  saudável", e a Cloudflare só manda tráfego pra lá depois que o failover
+  local subiu os apps.
+- Como o primário é um só, um app de pé nos dois lados não diverge dados.
+  Isso amarra tráfego e dados sem coordenação extra.
 
 Alternativa grátis (não recomendada): um watchdog troca o DNS pela API da
 Cloudflare. Ele precisa rodar fora dos dois servidores, com quorum, e sofre
 com partição de rede: refaz mal o que o LB entrega pronto por US$ 5.
 
-### 3.2 Dados: um replica set do Mongo por região, não por stack
+### 3.2 Dados: um replica set só
 
-O primário é por replica set, não por banco, então o que mora em SP precisa
-de um replica set próprio. Basta um por região, com um banco e um usuário
-por app dentro (como o bndes já é hoje):
+O primário é um por replica set, não por banco. Com quase toda a escrita em
+SP, basta um:
 
-- `rs-us` (é o mongod atual, convertido): banco da rcaldas (web, wallet,
-  ccxt e a identidade). Primário no us (priority 2), secundário em SP
-  (priority 1), árbitro no bag.
-- `rs-sp`: bancos `car`, do bndes e do projeto novo. Primário em SP,
-  secundário no us, árbitro no bag. Nasce em SP; car e bndes chegam por dump
-  e restore (janela curta), e depois o us entra como secundário.
-- **Dois mongod por servidor:** o primário do seu replica set e o secundário
-  do outro. O secundário roda com `--wiredTigerCacheSizeGB 0.25` e custa
-  disco mais ~300–400 MB de RAM, não a stack inteira.
-- **Bônus do desenho:** como cada servidor tem uma cópia dos dois, um app em
-  SP lê dado do us (a identidade, para o car) do secundário local.
+- **Membros:**
+  - SP: primário, priority 2;
+  - us: secundário, priority 1, `--wiredTigerCacheSizeGB 0.25`;
+  - bag: árbitro.
+- **Conteúdo:** todos os bancos que estão no mongod de hoje (rcaldas,
+  bndes, legados) e o do projeto novo, cada um com o seu usuário.
+- **Migração sem dump/restore:**
+  1. o mongod atual vira replica set de um membro (A2);
+  2. SP entra como secundário e sincroniza pelo túnel;
+  3. um `rs.reconfig` dá a priority maior a SP, e a eleição faz de SP o
+     primário. A janela é de segundos.
+- **Separar depois, se precisar:** um segundo replica set só se justifica
+  se algum app do us passar a escrever muito.
 
 **Árbitro no bag.** É um voto de desempate barato. Se o bag e um dos
 servidores caírem juntos, não há eleição e a stack fica só leitura
@@ -187,9 +197,11 @@ membros conversam nos dois sentidos.
 
 **Write concern.** Com árbitro (topologia PSA), `w:majority` trava a escrita
 se o secundário cair, e cada escrita espera a confirmação do outro país
-(~130 ms). Fixar `w:1` como padrão (`setDefaultRWConcern`) e aceitar perder
-os últimos segundos num failover não planejado. Escrita crítica (dinheiro no
-wallet) pede `w:majority` pontualmente.
+(~130 ms).
+- Fixar `w:1` como padrão (`setDefaultRWConcern`) e aceitar perder os
+  últimos segundos num failover não planejado.
+- Exceções: `w:majority` pontual na escrita crítica (dinheiro no wallet) e
+  no bndes enquanto ele lê do us (2.1).
 
 **Replicação:** pelo WireGuard, ou por TLS direto (o `requireTLS` da 8417 já
 existe).
@@ -201,21 +213,64 @@ existe).
 - **S3:** já é externo.
 - **Mailu:** fica no us; MX secundário é outro projeto.
 
-### 3.3 Cola local: o agente segue a eleição do Mongo
+### 3.3 Cola local: o agente segue a eleição e a saúde do outro lado
 
-Não é preciso cérebro novo: a eleição do replica set (com árbitro) já é o
-consenso. A cada heartbeat, o agente pergunta ao mongod local de cada stack
-(`hello`):
+Não é preciso cérebro novo. A cada heartbeat, o agente pergunta ao mongod
+local (`hello` e `replSetGetStatus`):
 
-- **Virou PRIMARY numa stack de que este host é standby, e os apps estão
-  parados:** sobe os apps dela e manda um result `alarm` "failover: stack X
-  ativa em sp".
-- **Deixou de ser primário onde os apps estão de pé** (ex.: o us isolado da
-  internet; o mongod de lá perde a maioria e rebaixa sozinho): o health
-  passa a responder 503 e a Cloudflare tira o pool. Os apps podem ficar de
-  pé.
+- **SP caiu:** o us + o árbitro elegem o us como primário. O agente do us
+  vê que virou PRIMARY e os apps da rcaldas estão parados, então:
+  - sobe esses apps por prioridade (3.4);
+  - reinicia o bndes com `w=1` (2.1);
+  - manda um result `alarm` "failover: rcaldas ativa no us".
+- **O us caiu:** não há eleição, porque o primário já está em SP. O sinal é
+  outro: o agente de SP vê o membro us fora (`health: 0`) **e** o health do
+  bndes na origem us falhando, por N minutos. Então sobe o bndes em SP,
+  também por prioridade.
+  - É seguro mesmo numa partição (o us vivo, mas isolado de SP): o bndes do
+    us não alcança o primário, o health dele dá 503, e a Cloudflare manda o
+    tráfego para o de SP. Com um primário só, não há dois bancos
+    divergindo.
+- **Deixou de ser primário onde os apps estão de pé** (ex.: SP isolado da
+  internet, perde a maioria e rebaixa sozinho): o health responde 503 e a
+  Cloudflare tira o pool. Os apps podem ficar de pé.
 - **Failback é manual:** botão no Monitor que faz `stepDown` no Mongo e
   derruba os apps do lado de lá. Fazer isso automático gera flapping.
+
+### 3.4 Prioridade e dimensionamento: subir o máximo que couber
+
+Nem todo standby cabe no outro servidor. Num host de 4 GB, se o us cai, SP
+absorve web, car e wallet, mas não Grafana, Loki e Mailu juntos. A
+resposta é uma lista de prioridade com a conta feita continuamente, para
+caber o máximo assim que houver espaço.
+
+- **Cadastro por app no Monitor:**
+  - prioridade 1–3;
+  - tamanho **medido**: p95 da memória nos últimos 7 dias, do docker stats
+    que o agente reporta; CPU como segundo critério.
+  - Exemplo de prioridade: **1** web/Monitor, car, efi, site · **2** wallet,
+    ccxt, emailer, bolo · **3** Grafana/Loki/Alloy, registry, Mailu,
+    patty-site. O Mailu parado não perde email: quem envia tenta de novo
+    por dias.
+- **Verificação a cada heartbeat (30 s)**, no agente de cada host:
+  - folga = MemAvailable − reserva (ex.: 15% ou 400 MB);
+  - mais a pressão de memória do kernel (PSI, `/proc/pressure/memory`).
+- **Subir:** o que deveria estar no ar e não está (o host dono caiu, ou foi
+  parado por falta de espaço) sobe por prioridade. Dentro da mesma
+  prioridade, os menores primeiro, para caber mais apps. Só sobe se folga ≥
+  tamanho + margem.
+- **Parar:** quando a folga fica abaixo da reserva em 3 verificações
+  seguidas, ou a PSI está alta, para o de menor prioridade. Um app de
+  prioridade maior que não cabe pode desalojar os de prioridade 3 locais.
+- **Anti-flapping:**
+  - histerese: a margem para subir é maior que a margem para parar;
+  - tempo mínimo no ar (10 min) antes de um app poder ser parado;
+  - backoff para o app que sobe e é parado de novo.
+- **Mongo:** o secundário roda com cache de 0,25 GB. Ao virar primário, o
+  agente sobe o cache sem restart (`wiredTigerEngineRuntimeConfig`), e isso
+  entra na conta da folga.
+- **No Monitor:** cada app aparece como "no ar", "aguardando recurso" ou
+  "parado por prioridade", com a conta à vista (folga e tamanhos).
 
 **Compose:** os apps de cada stack ficam num profile `apps`.
 - O host primário tem `COMPOSE_PROFILES=apps` no `.env` dele; o standby
@@ -228,21 +283,24 @@ consenso. A cada heartbeat, o agente pergunta ao mongod local de cada stack
 
 | # | mudança | onde |
 |---|---|---|
-| 1 | **Stack ↔ host**: `hosts: { primario, standby }` por stack. O deploy só vai pros hosts da stack, e acaba o "não é repo git" de stack ausente | `lib/stacks.ts` (ou em banco, editável), `enqueueDeployJobs` |
+| 1 | **App ↔ host**: `{ primario, standby, prioridade }` por app. O deploy só vai pros hosts do app, e acaba o "não é repo git" de stack ausente | `lib/stacks.ts` (ou em banco, editável), `enqueueDeployJobs` |
 | 2 | **Reconciliador por papel**: standby faz git pull + pull das imagens com o profile `apps` + `up -d` só da base | `install.sh` (deploy) |
 | 3 | **Agente `replset`**: reporta por stack o papel, o lag de replicação e os membros vistos, e executa o failover da 3.3 | `install.sh` + ingest. Protocolo compatível com o agente anterior + `AGENT_VERSION` |
 | 4 | **Tela da stack**: onde está o primário, lag, pool que o LB está usando (API da CF, token só com Load Balancing:Read) e botão "failback para X" com confirmação | `/monitor/servicos` |
 | 5 | **Probe por origem**: além da URL pública, probe direto em cada servidor (IP + header Host), para saber qual lado está ruim mesmo com o LB escondendo | `lib/probes.ts` |
 | 6 | **Incidentes novos**: lag de replicação > N s, standby sem a imagem atual, árbitro fora, pool do LB caído | `upsertIncident` |
-| 7 | **Registry** (hoje no us): o standby já tem as imagens; build durante queda do us falha, o que é aceitável. Depois: espelho no bag, ou o registry em SP | compose, CICD |
+| 7 | **Registry** (hoje no us): mover pra SP (2.1, sugerido). O standby já tem as imagens; build durante a queda do lado do registry falha, o que é aceitável | compose, CICD |
 | 8 | **Certificados**: Cloudflare Origin CA (grátis, 15 anos) nos dois HAProxy para os hostnames proxied, o que acaba com a sincronização do LE entre servidores. O LE fica para o Mailu e os nomes sem proxy (`up.`, `us.`) | HAProxy, CERTIFICADOS.md |
 | 9 | **HAProxy por host**: o `live/` já sincroniza; cada servidor com os backends locais | `live/haproxy` |
 | 10 | **Medição de host** ✅ feito | `srv_disk_test.sh`, `monitor_benchmarks` |
 | 11 | **NOVO-PROJETO.md**: seção "stack com standby" | doc |
+| 12 | **Agendador de capacidade** (3.4): prioridade e tamanho medido por app, conta de folga a cada heartbeat, estados "aguardando recurso" e "parado por prioridade" | `install.sh` (agente) + cadastro e tela de serviços |
+| 13 | **Segundo canal de alerta** (2.1): para avisar com o us, e o Mailu, fora | `lib/email.ts` / incidentes |
 
-O próprio Monitor mora na rcaldas, no us, e faz failover junto: vai pra SP
-se o us cair. Nessa janela, o alerta vem do LB da Cloudflare, e o
-Grafana/Loki fica fora até o us voltar (os logs esperam na fila).
+O próprio Monitor mora na rcaldas, em SP, e faz failover junto, com
+prioridade 1: vai pro us se SP cair. Se o **us** cair, o Monitor continua
+de pé, mas sem Mailu para mandar email (item 13). O Grafana/Loki fica fora
+até o us voltar, e os logs esperam na fila.
 
 ## 5. Fases
 
@@ -250,23 +308,25 @@ Grafana/Loki fica fora até o us voltar (os logs esperam na fila).
 |---|---|---|
 | F0 | medir: Vultr por hora + `srv_disk_test.sh` (modo completo) em us, bag e Vultr; iperf3 até o us já funciona (ver 6) | números lado a lado em `/monitor/<host>` |
 | F1 | provisionar SP: `/init`, agente, nftables; malha WireGuard us↔sp↔bag | ping e iperf3 pelo túnel |
-| F2 | stack nova inteira em SP (primário, ainda sem standby) + item 1 do Monitor; depois bndes, car (com a 2.1 feita), efi e site | deploy pela pipeline só em SP |
-| F3 | replica sets + árbitro, profile `apps`, standby frio dos dois lados (itens 2, 3, 6) | lag visível no Monitor |
-| F4 | Cloudflare LB + `/api/health` + probe por origem (itens 4, 5, 8); **teste de failover real** (desligar o us em horário combinado) | troca sozinha e volta pelo botão |
-| F5 | log de SP → Loki do us pelo WireGuard (rsyslog com fila em disco) | logs de SP no Grafana; nada perdido num corte do túnel |
+| F2 | SP entra como secundário do replica set + árbitro no bag (itens 3, 6) | lag visível no Monitor |
+| F3 | rcaldas pra SP: imagens puxadas, `rs.reconfig` (SP primário), apps sobem em SP, o us vira standby (itens 1, 2); projeto novo direto em SP; registry pra SP | deploy pela pipeline em SP; o us só com bndes e infra |
+| F4 | Cloudflare LB + `/api/health` + probe por origem (itens 4, 5, 8, 13); **teste de failover real** (desligar SP em horário combinado, depois o us) | troca sozinha e volta pelo botão |
+| F5 | agendador de capacidade (item 12) + log de SP → Loki do us pelo WireGuard | standby sobe por prioridade; logs de SP no Grafana |
 | F6 | Kubernetes: um cluster kubeadm por região, CNI com WireGuard; o reconciliador troca `compose up` por `kubectl apply` (CICD.md, "O que porta pro Kubernetes") | — |
 
 **Antes de contratar SP** (tudo roda só no us e já vale por si):
 
 | # | o quê | janela no us? |
 |---|---|---|
-| A1 | car com banco próprio (2.1) | sim, minutos (car parado) |
-| A2 | mongod atual → replica set `rs-us` de 1 membro (oplog pronto pro secundário e pro árbitro) | sim, um restart do Mongo + `replicaSet=` nas URIs |
-| A3 | `/api/health` em web, car, wallet, efi, site e bolo + probe por origem no Monitor (itens 5 e parte do 4) | não |
-| A4 | Monitor: app/região ↔ host (item 1) | não |
+| A1 | ~~car com banco próprio~~: desnecessário com um replica set só (25/12) | — |
+| A2 | mongod atual → replica set de 1 membro (oplog pronto pro secundário e pro árbitro) | sim, um restart do Mongo + `replicaSet=` nas URIs |
+| A3 | `/api/health` em web, car, wallet, efi, site e bolo (`HEALTH.md`; prompts entregues aos chats) | não |
+| A4 | Monitor: app ↔ host + prioridade (item 1) | não |
 | A5 | WireGuard us↔bag: testa o MTU da conexão de casa e já é o caminho do árbitro | não |
 | A6 | compose com profile `apps` + reconciliador por papel (item 2), testado no dev | não |
-| A7 | benchmark completo do us de madrugada, como base da comparação | não |
+| A7 | benchmark completo do us: agendado para 26/12 05:00 | não |
+| A8 | tamanho medido por app (p95 de memória do docker stats) no Monitor: base do item 12 | não |
+| A9 | levantar quem ainda usa os bancos legados (2.1) | não |
 
 Custos a confirmar no painel: Vultr 2 vCPU/4 GB ~US$ 20–24/mês, Cloudflare
 LB ~US$ 5+/mês, árbitro numa 3ª região (opcional) ~US$ 2,50–5/mês.
