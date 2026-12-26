@@ -132,7 +132,7 @@ services:
         reservations:
           memory: 8M
   wallet:
-    image: registry.rcaldas.com/rcaldas/wallet:6a31cc3
+    image: registry.rcaldas.com/rcaldas/wallet:4c95647
     restart: unless-stopped
     ports:
       - "8613:3000"
