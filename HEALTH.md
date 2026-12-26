@@ -74,7 +74,12 @@ Se o nginx responde, o app está de pé: não há banco para checar.
 2. Sem cookie de sessão, não pode dar 307 nem 401.
 3. Com o Mongo do dev parado (`docker compose stop mongo`, ou URI
    inválida): 503 com `{"status":"down","falhou":["mongo"]}` **em menos de
-   3 s**. Depois religar.
+   3 s**. Depois religar: **sem reiniciar o app**, volta a 200 em poucos
+   segundos. Para o teste valer, o app precisa ter **subido** com o Mongo
+   parado (reinicie o app antes da primeira chamada): se a conexão já
+   existia, o driver reconecta sozinho e o bug não aparece. Se continuar
+   503, o `lib/mongodb.ts` está guardando a conexão que falhou (corrigido em
+   todos os apps em 26/12/2026; ver o do `bolo`).
 4. O corpo nunca contém nada além do que está na tabela.
 
 Deploy pela pipeline (commit → build → promoção). Depois, em produção:
