@@ -30,6 +30,11 @@ services:
       dockerfile: Dockerfile.dev
     restart: unless-stopped
     env_file: .env
+    environment:
+      # Encerramento de carteira na exclusão de usuário (web/lib/wallet-internal.ts).
+      # No dev o wallet tem basePath /wallet; em produção não tem, e o padrão
+      # do código (http://wallet:3000) serve.
+      - WALLET_INTERNAL_URL=http://wallet:3000/wallet
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -51,7 +56,13 @@ services:
       context: wallet/
       dockerfile: Dockerfile.dev
     restart: unless-stopped
-    env_file: .env
+    # .env.wallet: o que só o wallet usa (MAIN_WALLET, WALLET_SECRETS_KEY),
+    # igual em produção. A chave do dev é outra: secrets cifradas em prod não
+    # abrem aqui depois de um restore, de propósito. Modelo: env-example.
+    env_file:
+      - .env
+      - path: .env.wallet
+        required: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

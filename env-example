@@ -41,8 +41,15 @@ S3_KEY=GK2a224ae42e6bad1cda1fe915
 S3_SECRET=c87f0959048daaa0877f928425e6283034b8e9d38fcca951db5e701cde18913e
 
 # ═══════════════ Wallet / Stellar ═══════════════
+# MAIN_WALLET e WALLET_SECRETS_KEY vão no .env.wallet (só o wallet lê), não
+# neste .env compartilhado.
 # Secret da conta que financia contas novas e recargas de reserva.
 MAIN_WALLET=
+# Chave que cifra as secrets das carteiras e dos issuers no Mongo
+# (wallet/app/lib/secret-box.ts). 32 bytes em base64: openssl rand -base64 32
+# Perdê-la = perder o acesso a todas as carteiras custodiadas e aos issuers;
+# guarde uma cópia fora do servidor. Dev e produção usam chaves diferentes.
+WALLET_SECRETS_KEY=
 # Serviço de cotações (ccxt) na rede do compose.
 CCXT_URL=http://ccxt:8000
 # Para onde o app web aponta o link do Wallet.
