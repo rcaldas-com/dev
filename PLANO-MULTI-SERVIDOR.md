@@ -1,6 +1,6 @@
 # Plano: segundo servidor de produção (Vultr SP) e failover entre os dois
 
-21/12/2026, revisado em 22/12. **Proposta** — nada implementado ainda,
+21/12/2026, revisado em 22 e 25/12. **Proposta** — nada implementado ainda,
 exceto a medição de host (`live/bin/srv_disk_test.sh` → seção "Desempenho"
 em `/monitor/<host>`) e o iperf3 autenticado no us (seção 6).
 
@@ -72,16 +72,46 @@ O outro servidor é o standby frio de cada um:
 | | primário | standby (frio) | por quê |
 |---|---|---|---|
 | projeto novo | **SP** | us | público geral |
-| bndes (bolo) | **SP** | us | público geral — *conferir se o banco dele já é separado da rcaldas* |
+| bndes (bolo) | **SP** | us | público geral; já tem banco e usuário próprios (no mesmo mongod) |
+| car | **SP** | us | público geral — **precisa separar o banco antes** (2.1) |
 | efi, site | **SP** | us | público geral; estáticos, podem até ficar ativo-ativo |
 | web (Monitor, admin, módulos pessoais) | **us** | SP | interno |
-| car, wallet, ccxt | **us** | SP | uso pessoal — *confirmar o car* |
+| wallet, ccxt | **us** | SP | uso pessoal |
 | Grafana/Loki, registry, Mailu | **us** | — | observabilidade e infra; SP manda log pro us |
 | emailer, backup, build (bag) | qualquer lado | — | tolerantes a latência |
 
-Apps que compartilham **um banco** andam juntos. Hoje car, wallet e web usam
-o mesmo Mongo da rcaldas. Se um deles precisar ir pra SP sem os outros, ele
-ganha antes um replica set próprio (seção 3.2).
+Apps que compartilham **um banco** andam juntos, então quem muda de lado
+sozinho precisa ter o banco separado antes.
+
+### 2.1 Car: separar o banco (pode ser feito já, sem SP)
+
+Levantado em 25/12: car, web e wallet usam o **mesmo banco** (`client.db()`
+do mesmo `MONGO_URI`).
+- **Só do car:** brand, car, car_files, car_token, checklist, customer,
+  custom_reports, default_repair, efi_flash, efi_hex, efi_release, file,
+  geocode_cache, repair, repair_categories, revenue, wishcar, wishlist,
+  user_car_access.
+- **Identidade, compartilhada:** `user` e `rcaldas_token`. O car lê no
+  login e **escreve** no cadastro (`register.ts`) e no login (`auth.ts`).
+- **O web toca o banco do car** só no `delete-user.ts`, apagando em cascata
+  wishcar, wishlist e user_car_access.
+
+Passos:
+1. As coleções do car vão pra um banco `car`, com usuário Mongo próprio
+   (como o bndes), ainda no mesmo mongod do us. Janela curta: dump e
+   restore só dessas coleções, com o car parado.
+2. O car ganha uma segunda conexão, só para a identidade (`user` e
+   `rcaldas_token`, no banco da rcaldas). Em SP essa conexão lê do
+   **secundário local** do `rs-us` (`readPreference=nearest`), sem pagar
+   latência; a escrita (cadastro e login, que são raros) vai ao primário no
+   us, ~130 ms.
+3. O `delete-user` do web passa a apagar no banco `car` pela conexão do car.
+4. **Fila de email:** o car põe email no Redis compartilhado. Em SP, ele
+   ganha Redis e emailer locais. O emailer manda pelo Mailu do us e tolera
+   latência.
+
+Depois disso, ir pra SP é mover o banco `car` inteiro pro `rs-sp`, igual ao
+bndes.
 
 Um standby frio tem os dados replicando, as imagens já baixadas e os apps
 **parados**. Cada servidor roda a sua carga, mais um Mongo secundário e o
@@ -112,8 +142,8 @@ Tudo já está atrás do proxy da Cloudflare. O add-on de Load Balancing faz o
 seguinte:
 - verifica a saúde de cada origem a partir das bordas da própria Cloudflare;
 - organiza as origens em pools, um por servidor;
-- define, por hostname, a ordem dos pools: `car.rcaldas.com` → [us, sp], o
-  app novo e o bndes → [sp, us];
+- define, por hostname, a ordem dos pools: `web.rcaldas.com` → [us, sp];
+  car, bndes, efi, site e o app novo → [sp, us];
 - troca de pool na hora, sem TTL de DNS, porque o registro é proxied.
 
 Custo: a partir de ~US$ 5/mês, mais origem ou região de checagem extra
@@ -131,16 +161,23 @@ Alternativa grátis (não recomendada): um watchdog troca o DNS pela API da
 Cloudflare. Ele precisa rodar fora dos dois servidores, com quorum, e sofre
 com partição de rede: refaz mal o que o LB entrega pronto por US$ 5.
 
-### 3.2 Dados: um replica set do Mongo por stack
+### 3.2 Dados: um replica set do Mongo por região, não por stack
 
-- `rs-rcaldas`: primário no us (priority 2), secundário em SP (priority 1),
-  árbitro no bag.
-- `rs-<novo>` e `rs-bndes`: primário em SP, secundário no us, árbitro no
-  bag. Se o bndes ainda divide o mongod com a rcaldas, separar é o primeiro
-  passo dele (dump/restore pra um replica set próprio).
-- **Dois mongod por servidor:** o primário da sua stack e o secundário da
-  outra. O secundário roda com `--wiredTigerCacheSizeGB 0.25` e custa disco
-  mais ~300–400 MB de RAM, não a stack inteira.
+O primário é por replica set, não por banco, então o que mora em SP precisa
+de um replica set próprio. Basta um por região, com um banco e um usuário
+por app dentro (como o bndes já é hoje):
+
+- `rs-us` (é o mongod atual, convertido): banco da rcaldas (web, wallet,
+  ccxt e a identidade). Primário no us (priority 2), secundário em SP
+  (priority 1), árbitro no bag.
+- `rs-sp`: bancos `car`, do bndes e do projeto novo. Primário em SP,
+  secundário no us, árbitro no bag. Nasce em SP; car e bndes chegam por dump
+  e restore (janela curta), e depois o us entra como secundário.
+- **Dois mongod por servidor:** o primário do seu replica set e o secundário
+  do outro. O secundário roda com `--wiredTigerCacheSizeGB 0.25` e custa
+  disco mais ~300–400 MB de RAM, não a stack inteira.
+- **Bônus do desenho:** como cada servidor tem uma cópia dos dois, um app em
+  SP lê dado do us (a identidade, para o car) do secundário local.
 
 **Árbitro no bag.** É um voto de desempate barato. Se o bag e um dos
 servidores caírem juntos, não há eleição e a stack fica só leitura
@@ -213,11 +250,23 @@ Grafana/Loki fica fora até o us voltar (os logs esperam na fila).
 |---|---|---|
 | F0 | medir: Vultr por hora + `srv_disk_test.sh` (modo completo) em us, bag e Vultr; iperf3 até o us já funciona (ver 6) | números lado a lado em `/monitor/<host>` |
 | F1 | provisionar SP: `/init`, agente, nftables; malha WireGuard us↔sp↔bag | ping e iperf3 pelo túnel |
-| F2 | stack nova inteira em SP (primário, ainda sem standby) + item 1 do Monitor; depois bndes, efi e site | deploy pela pipeline só em SP |
+| F2 | stack nova inteira em SP (primário, ainda sem standby) + item 1 do Monitor; depois bndes, car (com a 2.1 feita), efi e site | deploy pela pipeline só em SP |
 | F3 | replica sets + árbitro, profile `apps`, standby frio dos dois lados (itens 2, 3, 6) | lag visível no Monitor |
 | F4 | Cloudflare LB + `/api/health` + probe por origem (itens 4, 5, 8); **teste de failover real** (desligar o us em horário combinado) | troca sozinha e volta pelo botão |
 | F5 | log de SP → Loki do us pelo WireGuard (rsyslog com fila em disco) | logs de SP no Grafana; nada perdido num corte do túnel |
 | F6 | Kubernetes: um cluster kubeadm por região, CNI com WireGuard; o reconciliador troca `compose up` por `kubectl apply` (CICD.md, "O que porta pro Kubernetes") | — |
+
+**Antes de contratar SP** (tudo roda só no us e já vale por si):
+
+| # | o quê | janela no us? |
+|---|---|---|
+| A1 | car com banco próprio (2.1) | sim, minutos (car parado) |
+| A2 | mongod atual → replica set `rs-us` de 1 membro (oplog pronto pro secundário e pro árbitro) | sim, um restart do Mongo + `replicaSet=` nas URIs |
+| A3 | `/api/health` em web, car, wallet, efi, site e bolo + probe por origem no Monitor (itens 5 e parte do 4) | não |
+| A4 | Monitor: app/região ↔ host (item 1) | não |
+| A5 | WireGuard us↔bag: testa o MTU da conexão de casa e já é o caminho do árbitro | não |
+| A6 | compose com profile `apps` + reconciliador por papel (item 2), testado no dev | não |
+| A7 | benchmark completo do us de madrugada, como base da comparação | não |
 
 Custos a confirmar no painel: Vultr 2 vCPU/4 GB ~US$ 20–24/mês, Cloudflare
 LB ~US$ 5+/mês, árbitro numa 3ª região (opcional) ~US$ 2,50–5/mês.
