@@ -5,19 +5,23 @@
 # quem usa — desde a invasão do wallet em 02/12/2026, que levou tudo o que
 # estava no .env comum. Mapa (separado em 26/12/2026):
 #   .env          web, car, wallet: AUTH_SECRET (mesmo valor nos três, SSO),
-#                 MONGO_URI, INTERNAL_TICK_SECRET, S3_*, e o que não é segredo
-#                 (TITLE, DESCRIPTION, AUTH_TRUST_HOST, WALLET_URL, REDIS_URL,
-#                 MASTER_ADMIN_EMAIL, UPLOAD_ROOT, NODE_ENV...)
+#                 MONGO_URI, INTERNAL_TICK_SECRET, S3_HOST, e o que não é
+#                 segredo (TITLE, DESCRIPTION, AUTH_TRUST_HOST, WALLET_URL,
+#                 REDIS_URL, MASTER_ADMIN_EMAIL, UPLOAD_ROOT, NODE_ENV...)
 #   .env.web      só web: CF_*, GITHUB_TOKEN, ALERT_EMAIL, BACKUP_S3_HOST,
 #                 PROVISION_TOKEN, LOG_ALERT_TOKEN, OPENAI_API_KEY, OCR_MODEL
-#   .env.car      só car: EFI_PUBLISH_TOKEN
-#   .env.wallet   só wallet: MAIN_WALLET, WALLET_SECRETS_KEY, CCXT_URL
+#   .env.car      só car: EFI_PUBLISH_TOKEN, S3_KEY/S3_SECRET (chave do Storj
+#                 só dos buckets car, repair e wishcar)
+#   .env.wallet   só wallet: MAIN_WALLET, WALLET_SECRETS_KEY, CCXT_URL,
+#                 S3_KEY/S3_SECRET (chave do Storj só do bucket wallet)
 #   .env.emailer  só emailer (que NÃO lê o .env): SMTP_*, REDIS_URL, TITLE,
 #                 AUTH_TRUST_HOST
 #   .env.grafana  só Grafana: GF_SECURITY_ADMIN_PASSWORD, LOG_ALERT_TOKEN (o
 #                 mesmo valor do .env.web)
-# O S3_* ainda está no .env comum porque o backup do bag (dump-s3-sync.sh)
-# lê de lá; sai quando houver uma chave do Storj por app.
+# S3 em produção (26/12/2026): uma chave do Storj por app, cada uma só com os
+# buckets dele (o web não usa S3). O backup do bag tem a própria chave, só de
+# leitura, em /etc/rcaldas-backup/s3-origem.env; a cópia local
+# (scripts/copiar-dados.sh) usa PROD_S3_* do ~/.env_bash.
 # Arquivo novo: crie com umask 077 (600). Mover variável de arquivo recria o
 # serviço no próximo `docker compose -f docker-compose.prod.yml up -d`.
 
@@ -53,7 +57,8 @@ MONGO_URI=mongodb://user:password@mongo/rcaldas?authSource=admin
 REDIS_URL=redis://redis:6379
 
 # ═══════════════ S3 (usado pelo car e pelo wallet) ═══════════════
-# Dev: o Garage do próprio compose (garage/). Produção: gateway S3 externo.
+# Dev: o Garage do próprio compose (garage/), uma chave só aqui. Produção:
+# gateway S3 externo, S3_HOST aqui e S3_KEY/S3_SECRET no arquivo de cada app.
 # Em dev a chave é FIXA e o garage-init a importa a cada `up` -- por isso
 # no formato do Garage: S3_KEY = "GK" + 24 hex, S3_SECRET = 64 hex. Valores
 # só de dev; trocar aqui é só gerar outro par (openssl rand -hex 12 / 32).

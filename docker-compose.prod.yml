@@ -19,7 +19,7 @@ services:
     ports:
       - "8611:3000"
     # .env e' comum a web/car/wallet -- e SO' a eles: o que os tres usam
-    # (AUTH_SECRET do SSO em .rcaldas.com, MONGO_URI, INTERNAL_TICK_SECRET, S3)
+    # (AUTH_SECRET do SSO em .rcaldas.com, MONGO_URI, INTERNAL_TICK_SECRET, S3_HOST)
     # e o que nao e' segredo. .env.web tem o que SO' o web usa. Segredo novo
     # de um app so' vai no arquivo dele; nenhum outro servico (emailer,
     # grafana) le o .env -- ate 26/12/2026 o emailer lia, e a invasao do

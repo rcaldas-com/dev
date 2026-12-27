@@ -102,6 +102,9 @@ services:
       # precisam divergir entre os apps -- conferido comparando o env real
       # dos containers em producao, var por var.
       AUTH_TRUST_HOST: http://localhost:8009
+      # Pra onde o botao de excluir usuario aponta (excluir e' so' no web).
+      # Em producao vale o padrao do codigo, https://web.rcaldas.com.
+      RCALDAS_WEB_URL: http://localhost:8001
       TITLE: Car
       DESCRIPTION: Controle de manutencoes
       # Sem TEMPLATE_PREFIX aqui: o prefixo agora vai no payload da mensagem
